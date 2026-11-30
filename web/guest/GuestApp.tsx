@@ -215,12 +215,12 @@ export function GuestApp(props: { mode: 'tablet' | 'phone'; token: string; stayL
 
       {view.name === 'home' && (
         <div className={`guest-grid ${mode === 'tablet' ? 'two' : ''}`}>
-          <section aria-labelledby="ask-h">
+          <section className="page ask-page" aria-labelledby="ask-h">
             <h1 id="ask-h">What would you like to know?</h1>
-            <p className="muted">{b.tagline || 'House questions, local ideas and a little help choosing what to do today.'}</p>
+            <p className="standfirst">{b.tagline || 'House questions, local ideas and a little help choosing what to do today.'}</p>
             <form className="ask" onSubmit={(e) => { e.preventDefault(); ask(question); }}>
               <label className="sr-only" htmlFor="q">Your question</label>
-              <input id="q" ref={inputRef} type="text" value={question} onChange={(e) => setQuestion(e.target.value)} placeholder={mic.listening ? 'Listening…' : 'Ask about the house or the area'} autoComplete="off" enterKeyHint="send" />
+              <input id="q" ref={inputRef} type="text" value={question} onChange={(e) => setQuestion(e.target.value)} placeholder={mic.listening ? 'Listening…' : 'Type your question'} autoComplete="off" enterKeyHint="send" />
               {mic.supported && !mic.denied && (
                 <button type="button" className={`icon-btn ${mic.listening ? 'live' : ''}`} onClick={mic.listening ? mic.stop : mic.start} aria-pressed={mic.listening} aria-label={mic.listening ? 'Stop listening' : 'Speak your question'}>
                   <MicIcon />
@@ -230,23 +230,23 @@ export function GuestApp(props: { mode: 'tablet' | 'phone'; token: string; stayL
             </form>
             {mic.denied && <p className="small muted">Microphone isn’t available, so please type your question.</p>}
             {mic.listening && <p className="small muted">Speak, then tap the microphone again. You can correct the words before asking.</p>}
-            <div className="chips" aria-label="Suggested questions">
+            <div className="prompts" aria-label="Suggested questions">
               {(p.settings.starterPrompts ?? []).map((s) => (
-                <button key={s.label} className="chip" onClick={() => (s.action === 'ideas_wet' ? rainyDay(s.question) : ask(s.question))}>{s.label}</button>
+                <button key={s.label} className="prompt" onClick={() => (s.action === 'ideas_wet' ? rainyDay(s.question) : ask(s.question))}>{s.label}</button>
               ))}
-              {home.guide.length > 0 && <button className="chip" onClick={() => setView({ name: 'guide' })}>Browse the house guide</button>}
+              {home.guide.length > 0 && <button className="prompt quiet" onClick={() => setView({ name: 'guide' })}>Browse the house guide</button>}
             </div>
 
             {thread.length > 0 && mode === 'phone' && <HostThread thread={thread} />}
 
-            <div className="stack" style={{ marginTop: '1.2em' }} aria-live="polite">
+            <div className="turns" aria-live="polite">
               {turns.slice().reverse().map((t) => (
                 <TurnView key={t.id} turn={t} mode={mode} speak={speakOut} onAskHost={() => askHost(t.id)} onOpenIdea={(idea) => setView({ name: 'idea', idea })} />
               ))}
             </div>
 
             {mode === 'tablet' && props.stayLink && (
-              <div className="card qr-card" style={{ marginTop: '1.5em' }}>
+              <div className="takeaway qr-card">
                 <QR value={props.stayLink} label="QR code to open this guide on your phone" />
                 <div>
                   <h3>Take this guide with you</h3>
@@ -256,9 +256,9 @@ export function GuestApp(props: { mode: 'tablet' | 'phone'; token: string; stayL
             )}
           </section>
 
-          <section aria-labelledby="day-h">
+          <section className="page day-page" aria-labelledby="day-h">
             <h2 id="day-h">A day that feels like yours.</h2>
-            <p className="small muted">Choose any or none. Your host’s ideas update as you go.</p>
+            <p className="standfirst">Choose any or none. Your host’s ideas change as you go.</p>
             <ChoiceGroup label="I’m in the mood for" options={MOODS} value={prefs.mood} onChange={(mood) => setPrefs({ ...prefs, mood })} />
             <ChoiceGroup label="Getting around by" options={TRANSPORT} value={prefs.transport} onChange={(transport) => setPrefs({ ...prefs, transport })} />
             <ChoiceGroup label="Today’s pace" options={PACE} value={prefs.pace} onChange={(pace) => setPrefs({ ...prefs, pace })} />
@@ -282,7 +282,7 @@ function TurnView({ turn, mode, speak, onAskHost, onOpenIdea }: { turn: Turn; mo
   const a = turn.answer;
   const spoken = a ? [a.text, ...a.steps.map((s, i) => `Step ${i + 1}. ${s}`)].join(' ') : '';
   return (
-    <article className="card answer">
+    <article className="sheet answer">
       <div className="qline">“{turn.question}”</div>
       {turn.loading && <p className="muted">Looking that up…</p>}
       {a?.urgent && (
@@ -337,7 +337,7 @@ function TurnView({ turn, mode, speak, onAskHost, onOpenIdea }: { turn: Turn; mo
 
 function HostThread({ thread }: { thread: HostThreadItem[] }) {
   return (
-    <div className="card" style={{ marginTop: '1.2em' }}>
+    <div className="sheet host-thread">
       <h3>Messages with your host</h3>
       <div className="list" style={{ marginTop: '0.6em' }}>
         {thread.slice().reverse().map((t) => (
@@ -354,7 +354,7 @@ function HostThread({ thread }: { thread: HostThreadItem[] }) {
 function ChoiceGroup<T extends string>({ label, options, value, onChange }: { label: string; options: [T, string][]; value: T; onChange: (v: T) => void }) {
   return (
     <div className="choice-group" role="group" aria-label={label}>
-      <span className="tiny">{label}</span>
+      <span className="choice-label">{label}</span>
       <div className="chips">
         {options.map(([v, text]) => (
           <button key={v} className="chip" aria-pressed={value === v} onClick={() => onChange(v)}>{text}</button>
@@ -368,7 +368,7 @@ function WeatherLine({ w }: { w: IdeasResponse['weather'] }) {
   const time = new Date(w.fetchedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   return (
     <div className="weather">
-      <span aria-hidden>{w.status === 'unavailable' ? '○' : w.wet ? '☂' : '☀'}</span>
+      <span className="weather-mark" aria-hidden>{w.status === 'unavailable' ? '○' : w.wet ? '☂' : '☀'}</span>
       <span>{w.summary}{w.status !== 'unavailable' && <> · {w.source}, {time}</>}</span>
     </div>
   );
@@ -381,10 +381,10 @@ function IdeaList({ data, onOpen }: { data: IdeasResponse; onOpen: (i: RankedIde
       {data.ideas.length === 0 && <div className="banner" style={{ marginTop: '0.8em' }}>{data.emptyMessage}</div>}
       <div className="ideas">
         {data.ideas.map((i) => (
-          <button key={i.id} className="card idea" onClick={() => onOpen(i)}>
+          <button key={i.id} className="idea" onClick={() => onOpen(i)}>
             <div className="photo" style={i.photoUrl ? { backgroundImage: `url(${i.photoUrl})` } : undefined} aria-hidden />
             <div>
-              <div className="tiny">{i.place}{i.isDemo ? ' · demo idea' : ''}</div>
+              <div className="place">{i.place}{i.isDemo && <span className="demo-tag">Sample</span>}</div>
               <h3>{i.title}</h3>
               <div className="why">{i.why}</div>
             </div>
@@ -397,9 +397,9 @@ function IdeaList({ data, onOpen }: { data: IdeasResponse; onOpen: (i: RankedIde
 
 function IdeaDetail({ idea, onSave }: { idea: Idea | RankedIdea; onSave: (i: Idea) => void }) {
   return (
-    <article className="stack" style={{ maxWidth: 760 }}>
+    <article className="stack idea-detail" style={{ maxWidth: 760 }}>
       <div className="detail-photo" style={idea.photoUrl ? { backgroundImage: `url(${idea.photoUrl})` } : undefined} aria-hidden />
-      <div className="tiny">{idea.place}{idea.isDemo ? ' · demo idea' : ''}</div>
+      <div className="place">{idea.place}{idea.isDemo && <span className="demo-tag">Sample idea, to be rewritten by your host</span>}</div>
       <h1>{idea.title}</h1>
       {'why' in idea && <p className="why">{idea.why}</p>}
       <p style={{ whiteSpace: 'pre-wrap' }}>{idea.description}</p>
@@ -443,7 +443,7 @@ function PhotoFrame({ property, idea, onExplore, onAsk }: { property: GuestPrope
   return (
     <div className={`frame ${photo ? '' : 'placeholder'}`} style={photo ? { backgroundImage: `url(${photo})` } : undefined} onClick={() => onExplore(idea)} role="button" tabIndex={0} aria-label="Tap to explore" onKeyDown={(e) => e.key === 'Enter' && onExplore(idea)}>
       <div className="frame-inner">
-        <div className="tiny" style={{ color: '#f1e6d0' }}>{property.branding.wordmark || property.name}{idea ? ' · An idea for today' : ''}</div>
+        <div className="frame-kicker">{idea ? `An idea for today from ${property.branding.wordmark || property.name}` : property.branding.wordmark || property.name}</div>
         <h2>{idea ? idea.title : property.branding.welcome || 'Make yourself at home.'}</h2>
         {idea && <p style={{ maxWidth: 640, opacity: 0.9 }}>{idea.why}</p>}
         <div className="row" style={{ marginTop: '1.2em' }}>

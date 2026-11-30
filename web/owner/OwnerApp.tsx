@@ -316,7 +316,7 @@ function Importer({ pid, onDone }: { pid: string; onDone: () => void }) {
       <h3>Import from your handbook</h3>
       <p className="small muted">Each section becomes a draft for you to check and publish. Nothing imported is shown to guests until you publish it.</p>
       <label className="field"><span>Upload a PDF or text file</span><input type="file" accept=".pdf,.txt,.md,application/pdf,text/plain" onChange={(e) => e.target.files?.[0] && onFile(e.target.files[0])} /></label>
-      <div className="tiny">or paste</div>
+      <div className="muted small">Or paste the text</div>
       <label className="field"><span>Source name</span><input type="text" value={name} onChange={(e) => setName(e.target.value)} /></label>
       <label className="field"><span>Handbook text</span><textarea value={text} onChange={(e) => setText(e.target.value)} placeholder={'Playing music\nSwitch the amplifier on at the plug…\n\nHeating\n…'} /></label>
       <button className="btn" disabled={!text.trim()} onClick={() => submit({ filename: name, text })}>Create drafts</button>
@@ -372,7 +372,7 @@ function Ideas({ pid }: { pid: string }) {
           <button key={i.id} className="card idea" onClick={() => setEdit({ ...i, officialUrl: i.officialUrl ?? '' })}>
             <div className="photo" style={i.photoUrl ? { backgroundImage: `url(${i.photoUrl})` } : undefined} />
             <div>
-              <div className="row">{!i.active && <span className="pill">Out of circulation</span>}{i.isDemo && <span className="pill draft">Demo text</span>}<span className="tiny">{i.place}</span></div>
+              <div className="row">{!i.active && <span className="pill">Out of circulation</span>}{i.isDemo && <span className="pill draft">Demo text</span>}<span className="small muted">{i.place}</span></div>
               <h3>{i.title}</h3>
               <div className="small muted">{i.weather === 'sheltered' ? 'Good in the rain' : i.weather === 'dry' ? 'Best when dry' : 'Any weather'} · {i.transport.includes('on_foot') ? 'Walkable from the house' : 'Needs a car'} · {i.pace.includes('full_day') ? 'Can fill a day' : 'Easy'}</div>
             </div>
