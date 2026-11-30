@@ -7,7 +7,8 @@ import { answerQuestion } from '../services/answer.js';
 import { HttpError, type Ctx } from '../services/context.js';
 import { createEntry, listGuide, toOwner, updateEntry } from '../services/guide.js';
 import { rankIdeas, toIdea, type RecRow } from '../services/ideas.js';
-import { importPdf, importText } from '../services/importer.js';
+import { importPdf, importText, type ImportResult } from '../services/importer.js';
+import { fetchPage } from '../services/web-import.js';
 import { ownerInbox, replyToQuestion } from '../services/questions.js';
 import { hashToken, newToken, shortCode, verifyPassword } from '../services/security.js';
 import { sendTestMessage } from '../services/whatsapp.js';
@@ -251,13 +252,42 @@ export function ownerRoutes(app: FastifyInstance, ctx: Ctx) {
     } catch {
       throw new HttpError(400, 'Could not read that file. Paste the text instead.');
     }
-    // Imported text is material to review: always drafts, never published automatically.
-    for (const s of result.sections) await createEntry(ctx, { propertyId: pid, title: s.title, body: s.body, status: 'draft', origin: 'import', sourceRef: s.sourceRef, ownerId: o.id });
-    await ctx.db.query('insert into guide_imports (property_id, filename, page_count, unreadable_pages, draft_count, created_by) values ($1,$2,$3,$4::jsonb,$5,$6)', [
-      pid, b.filename, result.pageCount, JSON.stringify(result.unreadablePages), result.sections.length, o.id,
-    ]);
-    return { drafts: result.sections.length, pageCount: result.pageCount, unreadablePages: result.unreadablePages };
+    return saveImport(pid, o.id, b.filename, result);
   });
+
+  // Import from a public web page (or a linked PDF): fetched on the server, split into drafts.
+  app.post('/api/owner/properties/:pid/guide/import-url', async (req) => {
+    const o = await owner(req);
+    const { pid } = z.object({ pid: uuid }).parse(req.params);
+    await requireMember(ctx, o.id, pid);
+    const { url } = z.object({ url: z.string().min(4).max(2000) }).parse(req.body);
+    const page = await fetchPage(url);
+    const source = page.kind === 'pdf' ? new URL(url).pathname.split('/').pop()?.replace(/\.pdf$/i, '') || new URL(url).hostname : page.title.slice(0, 120);
+    let result;
+    try {
+      result = page.kind === 'pdf' ? await importPdf(page.data, source) : importText(page.text, source);
+    } catch {
+      throw new HttpError(400, 'Could not read that page. Paste the text instead.');
+    }
+    if (!result.sections.length) throw new HttpError(400, 'No readable text was found on that page. It may be built with scripts or need a login; paste the text instead.');
+    result.sections = result.sections.map((x) => ({ ...x, sourceRef: `${x.sourceRef} (${url.trim()})` }));
+    return saveImport(pid, o.id, url.trim(), result);
+  });
+
+  async function saveImport(pid: string, ownerId: string, filename: string, result: ImportResult) {
+    // Imported text is material to review: always drafts, never published automatically.
+    // A section titled as a question (an FAQ) keeps that question as an alias for matching.
+    for (const s of result.sections) {
+      await createEntry(ctx, {
+        propertyId: pid, title: s.title, body: s.body, status: 'draft', origin: 'import', sourceRef: s.sourceRef, ownerId,
+        aliases: s.title.trim().endsWith('?') ? [s.title.trim()] : [],
+      });
+    }
+    await ctx.db.query('insert into guide_imports (property_id, filename, page_count, unreadable_pages, draft_count, created_by) values ($1,$2,$3,$4::jsonb,$5,$6)', [
+      pid, filename.slice(0, 500), result.pageCount, JSON.stringify(result.unreadablePages), result.sections.length, ownerId,
+    ]);
+    return { drafts: result.sections.length, pageCount: result.pageCount, unreadablePages: result.unreadablePages, titles: result.sections.slice(0, 20).map((x) => x.title) };
+  }
 
   // Ask exactly as a guest would, to check the guide.
   app.post('/api/owner/properties/:pid/ask-preview', async (req) => {

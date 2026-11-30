@@ -13,7 +13,7 @@ export interface ImportResult {
 
 const isHeading = (line: string, next: string | undefined) =>
   line.length > 0 &&
-  line.length <= 70 &&
+  line.length <= (line.endsWith('?') ? 120 : 70) &&
   !/[.,;:]$/.test(line) &&
   !/^(\d+[.)]|[-*•])\s/.test(line) &&
   (/^#{1,6}\s/.test(line) || /^[A-Z0-9][^a-z]*$/.test(line) || (next !== undefined && next.trim() !== '' && line.split(' ').length <= 8));

@@ -217,7 +217,7 @@ function Guide({ pid, focus }: { pid: string; focus: string | null }) {
     <div className="stack">
       <div className="row">
         <button className="btn primary" onClick={() => setEditing('new')}>Write a Q&amp;A</button>
-        <button className="btn" onClick={() => setMode(mode === 'import' ? 'list' : 'import')}>Import handbook</button>
+        <button className="btn" onClick={() => setMode(mode === 'import' ? 'list' : 'import')}>Add from web page or text</button>
         <button className="btn" onClick={() => setMode(mode === 'test' ? 'list' : 'test')}>Test a question</button>
       </div>
       {mode === 'import' && <Importer pid={pid} onDone={() => { setMode('list'); reload(); }} />}
@@ -295,37 +295,69 @@ function EntryEditor({ pid, entry, onClose }: { pid: string; entry?: any; onClos
 }
 
 function Importer({ pid, onDone }: { pid: string; onDone: () => void }) {
+  const [tab, setTab] = useState<'url' | 'paste' | 'file'>('url');
+  const [url, setUrl] = useState('');
   const [text, setText] = useState('');
   const [name, setName] = useState('House handbook');
   const [result, setResult] = useState<any>(null);
   const [error, setError] = useState('');
-  const submit = async (payload: any) => {
+  const [busy, setBusy] = useState(false);
+  const submit = async (path: string, payload: any) => {
     setError('');
-    try { setResult(await api('POST', `/api/owner/properties/${pid}/guide/import`, payload)); } catch (e) { setError((e as Error).message); }
+    setResult(null);
+    setBusy(true);
+    try { setResult(await api('POST', `/api/owner/properties/${pid}/guide/${path}`, payload)); } catch (e) { setError((e as Error).message); }
+    setBusy(false);
   };
   const onFile = async (f: File) => {
     if (f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf')) {
       const buf = new Uint8Array(await f.arrayBuffer());
       let bin = '';
       for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
-      submit({ filename: f.name, pdfBase64: btoa(bin) });
-    } else submit({ filename: f.name, text: await f.text() });
+      submit('import', { filename: f.name, pdfBase64: btoa(bin) });
+    } else submit('import', { filename: f.name, text: await f.text() });
   };
   return (
     <div className="card stack">
-      <h3>Import from your handbook</h3>
-      <p className="small muted">Each section becomes a draft for you to check and publish. Nothing imported is shown to guests until you publish it.</p>
-      <label className="field"><span>Upload a PDF or text file</span><input type="file" accept=".pdf,.txt,.md,application/pdf,text/plain" onChange={(e) => e.target.files?.[0] && onFile(e.target.files[0])} /></label>
-      <div className="muted small">Or paste the text</div>
-      <label className="field"><span>Source name</span><input type="text" value={name} onChange={(e) => setName(e.target.value)} /></label>
-      <label className="field"><span>Handbook text</span><textarea value={text} onChange={(e) => setText(e.target.value)} placeholder={'Playing music\nSwitch the amplifier on at the plug…\n\nHeating\n…'} /></label>
-      <button className="btn" disabled={!text.trim()} onClick={() => submit({ filename: name, text })}>Create drafts</button>
+      <h3>Add to the house guide</h3>
+      <p className="small muted">Bring in answers from a web page, pasted text or a file. Each section or question becomes a draft for you to check and publish. Nothing is shown to guests until you publish it.</p>
+      <div className="row" role="tablist">
+        {([['url', 'From a web page'], ['paste', 'Paste text'], ['file', 'Upload a file']] as const).map(([k, label]) => (
+          <button key={k} role="tab" aria-selected={tab === k} className={`btn small ${tab === k ? 'primary' : ''}`} onClick={() => { setTab(k); setResult(null); setError(''); }}>{label}</button>
+        ))}
+      </div>
+      {tab === 'url' && (
+        <form className="stack" onSubmit={(e) => { e.preventDefault(); submit('import-url', { url }); }}>
+          <label className="field">
+            <span>Web page address</span>
+            <input type="text" inputMode="url" autoCapitalize="none" autoComplete="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://example.com/guest-faq" />
+          </label>
+          <p className="small muted">Works best with your own listing, FAQ or house manual pages. Headings and questions on the page become separate answers. Pages behind a login can’t be read, so paste those instead. Linked PDFs work too.</p>
+          <button className="btn primary" disabled={busy || !/\S+\.\S+/.test(url.trim())}>{busy ? 'Reading the page…' : 'Read page and create drafts'}</button>
+        </form>
+      )}
+      {tab === 'paste' && (
+        <>
+          <label className="field"><span>Where it’s from</span><input type="text" value={name} onChange={(e) => setName(e.target.value)} placeholder="House handbook" /></label>
+          <label className="field">
+            <span>Text or questions and answers</span>
+            <textarea value={text} onChange={(e) => setText(e.target.value)} rows={10} placeholder={'Can we bring a dog?\nYes, one well-behaved dog is welcome.\n\nHeating\nThe thermostat is in the hall…'} />
+          </label>
+          <p className="small muted">Put each question or heading on its own line, with a blank line between answers.</p>
+          <button className="btn primary" disabled={busy || !text.trim()} onClick={() => submit('import', { filename: name || 'Pasted text', text })}>{busy ? 'Creating drafts…' : 'Create drafts'}</button>
+        </>
+      )}
+      {tab === 'file' && (
+        <label className="field"><span>PDF or text file</span><input type="file" accept=".pdf,.txt,.md,application/pdf,text/plain" disabled={busy} onChange={(e) => e.target.files?.[0] && onFile(e.target.files[0])} /></label>
+      )}
       {error && <div className="banner danger">{error}</div>}
       {result && (
-        <div className="banner ok">
-          Created {result.drafts} draft{result.drafts === 1 ? '' : 's'} from {result.pageCount} page{result.pageCount === 1 ? '' : 's'}.
-          {result.unreadablePages.length > 0 && <> Pages {result.unreadablePages.join(', ')} had no readable text (probably scanned images). Please paste those sections instead.</>}
-          <div><button className="btn small" style={{ marginTop: '0.5em' }} onClick={onDone}>Review drafts</button></div>
+        <div className="banner ok" style={{ display: 'block' }}>
+          Created {result.drafts} draft{result.drafts === 1 ? '' : 's'}
+          {result.pageCount > 1 && <> from {result.pageCount} pages</>}.
+          {result.unreadablePages?.length > 0 && <> Pages {result.unreadablePages.join(', ')} had no readable text (probably scanned images). Please paste those sections instead.</>}
+          {result.titles?.length > 0 && <ul className="small" style={{ margin: '0.5em 0 0', paddingLeft: '1.2em' }}>{result.titles.map((t: string, i: number) => <li key={i}>{t}</li>)}</ul>}
+          <div><button className="btn small" style={{ marginTop: '0.6em' }} onClick={onDone}>Review drafts</button></div>
         </div>
       )}
     </div>
