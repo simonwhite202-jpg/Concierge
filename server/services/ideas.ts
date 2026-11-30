@@ -49,16 +49,17 @@ export interface Prefs {
 
 const MOOD_WORDS: Record<Mood, string> = { everything: '', food: 'food and slow moments', outdoors: 'fresh air and scenery', stories: 'places and stories' };
 
-export function rankIdeas(rows: RecRow[], prefs: Prefs, weather: Weather, savedIds = new Set<string>()): IdeasResponse {
+export function rankIdeas(rows: RecRow[], prefs: Prefs, weather: Weather, savedIds = new Set<string>(), limit = 3, browse = false): IdeasResponse {
   const wet = weather.wet; // null = unknown
   const scored: { r: RecRow; score: number; why: string }[] = [];
   for (const r of rows) {
     if (!r.active) continue;
     // Hard constraints
     if (prefs.transport === 'on_foot' && !r.transport.includes('on_foot')) continue; // host-confirmed walk only
-    if (prefs.pace === 'easy' && !r.pace.includes('easy')) continue;
-    if (wet === true && r.weather === 'dry') continue;
-    if (wet === null && r.weather === 'dry') continue; // forecast unknown → all-weather ideas only
+    if (!browse && prefs.pace === 'easy' && !r.pace.includes('easy')) continue;
+    // Browsing (Explore) lists everything; weather only reorders it there.
+    if (!browse && wet === true && r.weather === 'dry') continue;
+    if (!browse && wet === null && r.weather === 'dry') continue; // forecast unknown → all-weather ideas only
 
     let score = 10 - r.sort_order * 0.01;
     const reasons: string[] = [];
@@ -79,7 +80,7 @@ export function rankIdeas(rows: RecRow[], prefs: Prefs, weather: Weather, savedI
     scored.push({ r, score, why: sentence(reasons) });
   }
   scored.sort((a, b) => b.score - a.score);
-  const ideas: RankedIdea[] = scored.slice(0, 3).map(({ r, why }) => ({ ...toIdea(r, savedIds.has(r.id)), why }));
+  const ideas: RankedIdea[] = scored.slice(0, limit).map(({ r, why }) => ({ ...toIdea(r, savedIds.has(r.id)), why }));
   let emptyMessage: string | undefined;
   if (!ideas.length) {
     emptyMessage =

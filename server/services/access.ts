@@ -82,8 +82,8 @@ export async function guestFromToken(ctx: Ctx, token: string | undefined): Promi
 
 /** The stay currently in progress at a property, if any (used to give tablet guests a phone QR). */
 export async function activeStay(ctx: Ctx, propertyId: string) {
-  return ctx.db.one<{ id: string; access_token: string; ends_at: Date; label: string }>(
-    `select id, access_token, ends_at, label from stays
+  return ctx.db.one<{ id: string; access_token: string; short_code: string | null; ends_at: Date; label: string }>(
+    `select id, access_token, short_code, ends_at, label from stays
      where property_id = $1 and revoked_at is null and starts_at <= $2 and access_expires_at > $2
      order by starts_at desc limit 1`,
     [propertyId, ctx.now()],

@@ -24,7 +24,7 @@ const branding = z
 const settings = z
   .object({
     idleSeconds: z.number().int().min(30).max(3600),
-    starterPrompts: z.array(z.object({ label: z.string().max(30), question: z.string().max(200), action: z.literal('ideas_wet').optional() })).max(6),
+    starterPrompts: z.array(z.object({ label: z.string().max(30), question: z.string().max(200), action: z.enum(['ideas_wet', 'ideas_today', 'ideas_food']).optional() })).max(6),
   })
   .partial();
 const contacts = z.object({ urgentText: z.string().max(300), phone: z.string().max(40), emergency: z.string().max(300) }).partial();
@@ -111,7 +111,7 @@ export function ownerRoutes(app: FastifyInstance, ctx: Ctx) {
       [
         slug, b.name, b.area, b.timezone,
         JSON.stringify({ monogram: words.slice(0, 2).map((w) => w[0].toUpperCase()).join('/'), wordmark: b.name, welcome: 'Make yourself at home.', tagline: 'House questions, local ideas and a little help choosing what to do today.' }),
-        JSON.stringify({ idleSeconds: 180, starterPrompts: [{ label: 'Checkout time', question: 'What time is checkout?' }, { label: 'Wi-Fi', question: 'What is the Wi-Fi password?' }, { label: 'A rainy day', question: 'What can we do on a rainy day?', action: 'ideas_wet' }] }),
+        JSON.stringify({ idleSeconds: 180, starterPrompts: [{ label: 'Where should we eat tonight?', question: 'Where should we eat tonight?', action: 'ideas_food' }, { label: 'What can we do today?', question: 'What can we do today?', action: 'ideas_today' }, { label: 'What is the Wi-Fi password?', question: 'What is the Wi-Fi password?' }] }),
         JSON.stringify({ emergency: 'For fire, medical or police emergencies dial 999.' }),
       ],
     );
@@ -342,6 +342,7 @@ export function ownerRoutes(app: FastifyInstance, ctx: Ctx) {
         id: s.id, label: s.label, startsAt: s.starts_at, endsAt: s.ends_at, accessExpiresAt: s.access_expires_at,
         state: s.revoked_at ? 'ended' : new Date(s.access_expires_at) <= now ? 'expired' : new Date(s.starts_at) > now ? 'upcoming' : 'current',
         link: `${ctx.config.publicUrl}/s/${s.access_token}`,
+        code: s.short_code,
       })),
     };
   });
@@ -356,8 +357,8 @@ export function ownerRoutes(app: FastifyInstance, ctx: Ctx) {
     if (b.endsAt <= b.startsAt) throw new HttpError(400, 'Checkout must be after check-in');
     const token = newToken(18);
     const s = await ctx.db.one<{ id: string }>(
-      'insert into stays (property_id, label, starts_at, ends_at, access_expires_at, access_token) values ($1,$2,$3,$4,$5,$6) returning id',
-      [pid, b.label, b.startsAt, b.endsAt, new Date(b.endsAt.getTime() + b.graceHours * 3600_000), token],
+      'insert into stays (property_id, label, starts_at, ends_at, access_expires_at, access_token, short_code) values ($1,$2,$3,$4,$5,$6,$7) returning id',
+      [pid, b.label, b.startsAt, b.endsAt, new Date(b.endsAt.getTime() + b.graceHours * 3600_000), token, shortCode(6)],
     );
     return { id: s!.id, link: `${ctx.config.publicUrl}/s/${token}` };
   });

@@ -2,7 +2,7 @@
 // reviews and publishes real content from the owner workspace.
 import type { Ctx } from './services/context.js';
 import { createEntry } from './services/guide.js';
-import { hashPassword, newToken } from './services/security.js';
+import { hashPassword, newToken, shortCode } from './services/security.js';
 
 export const MUSIC_FIXTURE = {
   title: 'Playing music',
@@ -36,15 +36,14 @@ export async function seedDemo(ctx: Ctx, opts: { email: string; password: string
         wordmark: 'Coillemore House',
         welcome: 'Make yourself at home.',
         tagline: 'House questions, local ideas and a little help choosing what to do today.',
-        primary: '#7A2533',
-        accent: '#C49A2C',
+        primary: '#535E3E',
       }),
       JSON.stringify({
         idleSeconds: 180,
         starterPrompts: [
-          { label: 'Checkout time', question: 'What time is checkout?' },
-          { label: 'A rainy day', question: 'What can we do on a rainy day?', action: 'ideas_wet' },
-          { label: 'Wet boots', question: 'Where should we put wet boots?' },
+          { label: 'Where should we eat tonight?', question: 'Where should we eat tonight?', action: 'ideas_food' },
+          { label: 'What can we do today?', question: 'What can we do today?', action: 'ideas_today' },
+          { label: 'How does the heating work?', question: 'How does the heating work?' },
         ],
       }),
       // Host contact details are awaiting confirmation from the owner.
@@ -109,8 +108,8 @@ export async function seedDemo(ctx: Ctx, opts: { email: string; password: string
   const now = ctx.now();
   const start = new Date(now.getTime() - 86400_000);
   const end = new Date(now.getTime() + 4 * 86400_000);
-  await ctx.db.query('insert into stays (property_id, label, starts_at, ends_at, access_expires_at, access_token) values ($1,$2,$3,$4,$5,$6)', [
-    p!.id, 'Demo stay', start, end, new Date(end.getTime() + 6 * 3600_000), newToken(18),
+  await ctx.db.query('insert into stays (property_id, label, starts_at, ends_at, access_expires_at, access_token, short_code) values ($1,$2,$3,$4,$5,$6,$7)', [
+    p!.id, 'Demo stay', start, end, new Date(end.getTime() + 6 * 3600_000), newToken(18), shortCode(6),
   ]);
   return { propertyId: p!.id, ownerId: owner!.id, created: true };
 }

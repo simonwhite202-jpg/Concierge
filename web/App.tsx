@@ -17,19 +17,43 @@ export function App() {
 }
 
 function Landing() {
+  const [code, setCode] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
   useEffect(() => {
     if (store.get('deviceToken')) location.replace('/t');
   }, []);
+  const open = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      const r = await api<{ guestToken: string; stayToken: string }>('POST', '/api/guest/session', { code });
+      store.set(`stay:${r.stayToken}`, r.guestToken);
+      store.set('phone:current', r.guestToken);
+      location.replace(`/s/${r.stayToken}`);
+    } catch (err) {
+      setError(err instanceof ApiError && err.status === 401 ? 'That code isn’t active. Check the code on the house tablet.' : (err as Error).message);
+      setBusy(false);
+    }
+  };
   return (
     <div className="center-page">
-      <div className="card stack">
-        <h1>House Concierge</h1>
-        <p className="muted">Guests: please scan the QR code on the house tablet, or use the link your host sent you.</p>
+      <form className="card stack" onSubmit={open}>
+        <h1>Your house concierge</h1>
+        <p className="muted">Scan the QR code on the house tablet, or enter the property code shown beside it.</p>
+        <label className="field">
+          <span>Property code</span>
+          <input type="text" autoCapitalize="characters" autoComplete="off" value={code} onChange={(e) => setCode(e.target.value.toUpperCase().replace(/\s/g, ''))} maxLength={8} className="code" />
+        </label>
+        {error && <div className="banner danger" role="alert">{error}</div>}
+        <button className="btn primary" disabled={busy || code.length < 6}>{busy ? 'Opening…' : 'Open concierge'}</button>
+        <hr className="rule" />
         <div className="row">
-          <a className="btn primary" href="/owner">Owner sign in</a>
-          <a className="btn" href="/pair">Set up this tablet</a>
+          <a className="btn ghost" href="/owner">Owner sign in</a>
+          <a className="btn ghost" href="/pair">Set up this tablet</a>
         </div>
-      </div>
+      </form>
     </div>
   );
 }
@@ -82,7 +106,7 @@ function Expired({ text }: { text: string }) {
 function TabletEntry() {
   const deviceToken = store.get('deviceToken');
   const [guestToken, setGuestToken] = useState<string | null>(store.get('tabletGuestToken'));
-  const [device, setDevice] = useState<{ stayLink: string | null; propertyId: string } | null>(null);
+  const [device, setDevice] = useState<{ stayLink: string | null; stayCode: string | null; propertyId: string } | null>(null);
   const [unpaired, setUnpaired] = useState(!deviceToken);
 
   const refreshDevice = async () => {
@@ -134,6 +158,7 @@ function TabletEntry() {
       mode="tablet"
       token={guestToken}
       stayLink={device?.stayLink ?? null}
+      stayCode={device?.stayCode ?? null}
       onExpired={newSession}
       onReset={async () => {
         await api('POST', '/api/guest/end', {}, { 'x-guest-token': guestToken }).catch(() => {});

@@ -53,19 +53,20 @@ export function guestRoutes(app: FastifyInstance, ctx: Ctx) {
   app.get('/api/device', async (req) => {
     const d = await deviceFromToken(ctx, h(req, 'x-device-token'));
     const stay = await activeStay(ctx, d.property_id);
-    return { deviceId: d.id, label: d.label, propertyId: d.property_id, stayLink: stay ? `${ctx.config.publicUrl}/s/${stay.access_token}` : null };
+    return { deviceId: d.id, label: d.label, propertyId: d.property_id, stayLink: stay ? `${ctx.config.publicUrl}/s/${stay.access_token}` : null, stayCode: stay?.short_code ?? null };
   });
 
   // ---- Start a guest session: from a paired tablet, or from a stay QR link on a phone.
   app.post('/api/guest/session', async (req) => {
-    const body = z.object({ stayToken: z.string().max(100).optional() }).parse(req.body ?? {});
-    if (body.stayToken) {
-      const stay = await ctx.db.one<{ id: string; property_id: string }>(
-        'select id, property_id from stays where access_token = $1 and revoked_at is null and access_expires_at > $2',
-        [body.stayToken, ctx.now()],
+    const body = z.object({ stayToken: z.string().max(100).optional(), code: z.string().max(12).optional() }).parse(req.body ?? {});
+    if (body.stayToken || body.code) {
+      // The QR carries the long token; the short code is the typed fallback shown beside it.
+      const stay = await ctx.db.one<{ id: string; property_id: string; access_token: string }>(
+        `select id, property_id, access_token from stays where ${body.stayToken ? 'access_token' : 'short_code'} = $1 and revoked_at is null and access_expires_at > $2`,
+        [body.stayToken ?? body.code!.trim().toUpperCase(), ctx.now()],
       );
       if (!stay) throw new HttpError(401, 'This guest link has expired');
-      return { guestToken: await newGuestSession(ctx, { propertyId: stay.property_id, stayId: stay.id, deviceId: null, kind: 'phone' }), kind: 'phone' };
+      return { guestToken: await newGuestSession(ctx, { propertyId: stay.property_id, stayId: stay.id, deviceId: null, kind: 'phone' }), kind: 'phone', stayToken: stay.access_token };
     }
     const d = await deviceFromToken(ctx, h(req, 'x-device-token'));
     const stay = await activeStay(ctx, d.property_id);
@@ -99,8 +100,14 @@ export function guestRoutes(app: FastifyInstance, ctx: Ctx) {
     const p = await loadGuestProperty(ctx, g.property_id);
     const { latitude, longitude, ...property } = p;
     const guide = (await guestVisibleGuide(ctx, g.property_id)).map(toPublic);
-    const stay = g.stay_id ? await ctx.db.one<{ ends_at: Date; access_expires_at: Date }>('select ends_at, access_expires_at from stays where id = $1', [g.stay_id]) : null;
-    return { kind: g.kind, property, guide, stay: stay ? { endsAt: stay.ends_at, accessExpiresAt: stay.access_expires_at } : null, modelMode: ctx.model.name };
+    const stay = g.stay_id
+      ? await ctx.db.one<{ ends_at: Date; access_expires_at: Date; short_code: string | null; access_token: string }>('select ends_at, access_expires_at, short_code, access_token from stays where id = $1', [g.stay_id])
+      : null;
+    return {
+      kind: g.kind, property, guide, modelMode: ctx.model.name,
+      // The stay's own link and short code, so guests can carry the concierge to their phone.
+      stay: stay ? { endsAt: stay.ends_at, accessExpiresAt: stay.access_expires_at, code: stay.short_code, link: `${ctx.config.publicUrl}/s/${stay.access_token}` } : null,
+    };
   });
 
   app.post('/api/guest/ask', async (req) => {
@@ -141,6 +148,7 @@ export function guestRoutes(app: FastifyInstance, ctx: Ctx) {
         transport: z.enum(['car', 'on_foot']).default('car'),
         pace: z.enum(['easy', 'full_day']).default('easy'),
         rain: z.literal('1').optional(), // guest tapped "A rainy day"
+        all: z.literal('1').optional(), // Explore lists every suitable idea, not just the top three
       })
       .parse(req.query);
     const p = await loadGuestProperty(ctx, g.property_id);
@@ -148,7 +156,12 @@ export function guestRoutes(app: FastifyInstance, ctx: Ctx) {
     const weather = q.rain && !forecast.wet ? { ...forecast, wet: true, summary: `${forecast.summary} · showing rainy-day ideas as you asked` } : forecast;
     const rows = await ctx.db.query<RecRow>('select * from recommendations where property_id = $1 and active order by sort_order, created_at', [g.property_id]);
     const saved = new Set((await ctx.db.query<{ recommendation_id: string }>('select recommendation_id from saved_ideas where guest_session_id = $1', [g.id])).map((r) => r.recommendation_id));
-    return rankIdeas(rows, q, weather, saved);
+    return rankIdeas(rows, q, weather, saved, q.all ? 50 : 3, Boolean(q.all));
+  });
+
+  app.get('/api/guest/weather', async (req) => {
+    const g = await guestFromToken(ctx, h(req, 'x-guest-token'));
+    return ctx.weather.forecast(await loadGuestProperty(ctx, g.property_id));
   });
 
   app.get('/api/guest/saved', async (req) => {

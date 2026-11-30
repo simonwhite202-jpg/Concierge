@@ -15,9 +15,11 @@ export interface Branding {
   idlePhotos?: string[];
 }
 
+export type StarterAction = 'ideas_wet' | 'ideas_today' | 'ideas_food';
+
 export interface PropertySettings {
   idleSeconds?: number;
-  starterPrompts?: { label: string; question: string; action?: 'ideas_wet' }[];
+  starterPrompts?: { label: string; question: string; action?: StarterAction }[];
   claimHint?: string;
 }
 
@@ -73,10 +75,20 @@ export interface HostThreadItem {
   replies: { id: string; body: string; createdAt: string }[];
 }
 
+export interface DayPart {
+  label: 'Morning' | 'Midday' | 'Afternoon' | 'Evening';
+  wet: boolean;
+  condition: string;
+  tempC: number | null;
+}
+
 export interface Weather {
   status: 'ok' | 'unavailable' | 'demo';
   wet: boolean | null;
   summary: string;
+  condition?: string; // short, for headers: "Light rain"
+  headline?: string; // e.g. "Rain clearing by 11am"
+  parts?: DayPart[];
   tempMaxC?: number;
   precipitationChance?: number;
   fetchedAt: string;
