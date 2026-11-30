@@ -154,9 +154,16 @@ export function guestRoutes(app: FastifyInstance, ctx: Ctx) {
     const p = await loadGuestProperty(ctx, g.property_id);
     const forecast = await ctx.weather.forecast(p);
     const weather = q.rain && !forecast.wet ? { ...forecast, wet: true, summary: `${forecast.summary} · showing rainy-day ideas as you asked` } : forecast;
-    const rows = await ctx.db.query<RecRow>('select * from recommendations where property_id = $1 and active order by sort_order, created_at', [g.property_id]);
+    // Sample (demo) ideas are for the owner's preview only; guests see only the host's own records.
+    const rows = await ctx.db.query<RecRow>('select * from recommendations where property_id = $1 and active and not is_demo order by sort_order, created_at', [g.property_id]);
+    if (!rows.length) return { weather, ideas: [], emptyMessage: 'Your host hasn’t added their local recommendations yet.' };
     const saved = new Set((await ctx.db.query<{ recommendation_id: string }>('select recommendation_id from saved_ideas where guest_session_id = $1', [g.id])).map((r) => r.recommendation_id));
     return rankIdeas(rows, q, weather, saved, q.all ? 50 : 3, Boolean(q.all));
+  });
+
+  app.get('/api/guest/weather/detail', async (req) => {
+    const g = await guestFromToken(ctx, h(req, 'x-guest-token'));
+    return ctx.weather.detail(await loadGuestProperty(ctx, g.property_id));
   });
 
   app.get('/api/guest/weather', async (req) => {

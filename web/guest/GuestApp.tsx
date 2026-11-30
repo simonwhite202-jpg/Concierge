@@ -1,21 +1,20 @@
 // Guest experience for the house tablet and the guest's phone.
 // Conversational first, navigational second. All data comes from the guest API.
 import {
-  ArrowRight, BookOpen, CalendarDays, CircleCheck, CloudRain, Compass, ExternalLink, Footprints, House, KeyRound, Landmark, MapPin,
-  MessageCircle, Navigation, RotateCcw, ShieldCheck, Smartphone, Sparkles, Square, Star, Umbrella, User, Utensils, Volume2,
-  Bookmark, BookmarkCheck, CircleAlert, type LucideIcon,
+  ArrowRight, BookOpen, CalendarDays, CircleCheck, CloudRain, Compass, Footprints, House, KeyRound, MapPin, MessageCircle, Mountain, Navigation,
+  RotateCcw, ShieldCheck, Smartphone, Sparkles, Square, Star, Sun, Umbrella, User, Utensils, Volume2, CircleAlert, type LucideIcon,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { extractSteps, lexicalSearch } from '../../shared/text';
-import type { Answer, GuestProperty, GuideEntryPublic, HostThreadItem, Idea, IdeasResponse, Mood, RankedIdea, StarterAction, Weather } from '../../shared/types';
+import type { Answer, GuestProperty, GuideEntryPublic, HostThreadItem, Idea, IdeasResponse, Mood, Pace, RankedIdea, StarterAction, Weather, WeatherDetail } from '../../shared/types';
 import { api, ApiError, newKey, store } from '../api';
 import { QR } from '../QR';
 import {
-  AppHeader, BottomNavigation, CategoryTile, ChatComposer, EmptyState, FilterChip, HostBadge, ICON, ListLink, LoadingState, MicButton, PageTitle,
-  PrimaryButton, QRPanel, RecommendationCard, SecondaryButton, SourceIndicator, WeatherSummary, WeatherTimeline, accentVars, ideaFacts, ideaIcon,
-  weatherIcon, type NavKey,
+  BottomNavigation, ChatComposer, HostBadge, ListLink, LoadingState, PageTitle, PrimaryButton, PropertyHeader, RecommendationCard, SourceIndicator,
+  accentVars, ideaFacts, ideaIcon, type NavKey,
 } from '../design/components';
-import { CircleHelp, Explore, Favourites, GuideView, IdeaDetail, IdleScreen, PlanDay, TakeItWithYou, VoiceOverlay, lower, suggestion, type Filter, type Prefs } from './screens';
+import { ConciergeInput, DailySuggestion, QuickAccessGrid, SuggestedPrompts, WelcomeHeading, contextualPrompts, type HomePrompt } from './home';
+import { CircleHelp, Explore, Favourites, GuideView, IdeaDetail, IdleScreen, TakeItWithYouModal, VoiceOverlay, WeatherView, dayPlan, lower, suggestion, topicIcon, type Filter } from './screens';
 import { useSpeechInput, useSpeechOutput } from './speech';
 
 interface Home {
@@ -26,13 +25,23 @@ interface Home {
   modelMode: string;
 }
 
+type PlanChoice = { label: string; mood: Mood; pace: Pace };
+const PLAN_CHOICES: PlanChoice[] = [
+  { label: 'A relaxing day', mood: 'everything', pace: 'easy' },
+  { label: 'Something outdoors', mood: 'outdoors', pace: 'easy' },
+  { label: 'Exploring further afield', mood: 'stories', pace: 'full_day' },
+  { label: 'Good food', mood: 'food', pace: 'easy' },
+];
+
 interface Turn {
   id: string;
   question: string;
   loading?: boolean;
   answer?: Answer;
   contacts?: GuestProperty['contacts'];
-  ideas?: { data: IdeasResponse; mood: Mood; rain: boolean };
+  ideas?: { data: IdeasResponse; mood: Mood; rain: boolean; lead?: string };
+  guideList?: GuideEntryPublic[];
+  plan?: { choice?: PlanChoice; data?: IdeasResponse };
   host?: { state: 'sending' | 'sent' | 'failed'; key: string; claimUrl?: string; error?: string };
 }
 
@@ -43,11 +52,12 @@ type View =
   | { name: 'idea'; idea: Idea | RankedIdea; from: View }
   | { name: 'guide'; entryId?: string }
   | { name: 'favourites' }
-  | { name: 'plan' }
-  | { name: 'qr' };
+  | { name: 'weather' };
 
 const promptIcon = (action?: StarterAction, q = ''): LucideIcon =>
   action === 'ideas_food' ? Utensils : action === 'ideas_wet' ? CloudRain : action === 'ideas_today' ? CalendarDays : /heat|wifi|wi-fi|shower|oven|tv|music/i.test(q) ? House : MessageCircle;
+
+const localHour = (tz: string) => Number(new Intl.DateTimeFormat('en-GB', { hour: 'numeric', hourCycle: 'h23', timeZone: tz }).format(new Date()));
 
 export function GuestApp(props: { mode: 'tablet' | 'phone'; token: string; stayLink: string | null; stayCode?: string | null; onExpired: () => void; onReset: () => Promise<void> }) {
   const { mode, token } = props;
@@ -61,8 +71,10 @@ export function GuestApp(props: { mode: 'tablet' | 'phone'; token: string; stayL
   const [weather, setWeather] = useState<Weather | null>(null);
   const [thread, setThread] = useState<HostThreadItem[]>([]);
   const [idle, setIdle] = useState(false);
+  const [qrOpen, setQrOpen] = useState(false);
   const [welcomed, setWelcomed] = useState(mode === 'tablet' || Boolean(store.get('phone:welcomed')));
   const inputRef = useRef<HTMLInputElement>(null);
+  const homeInputRef = useRef<HTMLInputElement>(null);
   const h = { 'x-guest-token': token };
 
   const call = useCallback(
@@ -104,6 +116,7 @@ export function GuestApp(props: { mode: 'tablet' | 'phone'; token: string; stayL
 
   useEffect(() => { loadHome(); loadThread(); loadIdeas(); }, [token]);
   useEffect(() => {
+    // The server caches the forecast for 30 minutes; this just keeps the screen current.
     const t = setInterval(loadIdeas, 30 * 60_000);
     return () => clearInterval(t);
   }, [loadIdeas]);
@@ -122,11 +135,15 @@ export function GuestApp(props: { mode: 'tablet' | 'phone'; token: string; stayL
     return () => { window.removeEventListener('online', on); window.removeEventListener('offline', off); };
   }, []);
   useEffect(() => { window.scrollTo(0, 0); }, [view.name, (view as any).entryId, (view as any).filter]);
+  // Keep the newest message in view in the chat.
+  useEffect(() => {
+    if (view.name === 'ask' && turns.length) requestAnimationFrame(() => document.querySelector('.msgs > :last-child')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
+  }, [turns.length, view.name]);
 
-  // ---- speech
+  // ---- speech (push to talk only; never listens in the background)
   const speakOut = useSpeechOutput();
   const mic = useSpeechInput((text) => setQuestion(text));
-  const startVoice = () => { go({ name: 'ask' }); mic.start(); };
+  const cancelVoice = () => { mic.stop(); setQuestion(''); };
 
   // ---- tablet idle
   const idleMs = (home?.property.settings.idleSeconds ?? 180) * 1000;
@@ -148,6 +165,7 @@ export function GuestApp(props: { mode: 'tablet' | 'phone'; token: string; stayL
     speakOut.stop();
     mic.stop();
     setIdle(true);
+    setQrOpen(false);
     setTurns([]);
     setThread([]);
     setQuestion('');
@@ -160,15 +178,24 @@ export function GuestApp(props: { mode: 'tablet' | 'phone'; token: string; stayL
 
   // ---- asking
   const patchTurn = (id: string, p: Partial<Turn>) => setTurns((t) => t.map((x) => (x.id === id ? { ...x, ...p } : x)));
+  const addTurn = (t: Omit<Turn, 'id'>) => {
+    const id = newKey();
+    go({ name: 'ask' });
+    setQuestion('');
+    setTurns((x) => [...x, { id, ...t }]);
+    return id;
+  };
 
   const ask = async (q: string) => {
     const text = q.trim();
     if (!text) return;
     mic.stop();
-    setQuestion('');
-    go({ name: 'ask' });
-    const id = newKey();
-    setTurns((t) => [...t, { id, question: text, loading: true }]);
+    const id = addTurn({ question: text, loading: true });
+    if (offline || !navigator.onLine) {
+      // No model answers while disconnected: only the saved, host-approved guide.
+      patchTurn(id, { loading: false, answer: offlineAnswer(text, home?.guide ?? []) });
+      return;
+    }
     try {
       const r = await call<{ answer: Answer; contacts?: GuestProperty['contacts'] }>('POST', '/api/guest/ask', { question: text });
       patchTurn(id, { loading: false, answer: r.answer, contacts: r.contacts });
@@ -178,17 +205,43 @@ export function GuestApp(props: { mode: 'tablet' | 'phone'; token: string; stayL
     }
   };
 
-  const askIdeas = async (label: string, mood: Mood, rain = false) => {
-    go({ name: 'ask' });
-    const id = newKey();
-    setTurns((t) => [...t, { id, question: label, loading: true }]);
+  const noIdeas = (msg?: string): Answer => ({ kind: 'unknown', text: msg ?? 'Your host hasn’t added recommendations for that yet.', steps: [], sources: [], offerHost: true, urgent: false, mode: 'model' });
+
+  const askIdeas = async (label: string, mood: Mood, rain = false, lead?: string) => {
+    const id = addTurn({ question: label, loading: true });
     try {
       const qs = new URLSearchParams({ mood, transport: 'car', pace: 'easy', ...(rain ? { rain: '1' } : {}) });
       const data = await call<IdeasResponse>('GET', `/api/guest/ideas?${qs}`);
-      patchTurn(id, { loading: false, ideas: { data, mood, rain } });
+      if (!data.ideas.length) patchTurn(id, { loading: false, answer: noIdeas(data.emptyMessage) });
+      else patchTurn(id, { loading: false, ideas: { data, mood, rain, lead } });
     } catch {
       patchTurn(id, { loading: false, answer: offlineAnswer(label, []) });
     }
+  };
+
+  const houseOverview = (label: string) => {
+    const guide = home?.guide ?? [];
+    if (!guide.length) addTurn({ question: label, answer: noIdeas('Your host hasn’t published the house guide yet.') });
+    else addTurn({ question: label, guideList: guide });
+  };
+
+  const startPlan = () => addTurn({ question: 'Help me plan my day', plan: {} });
+  const choosePlan = async (turnId: string, choice: PlanChoice) => {
+    patchTurn(turnId, { plan: { choice }, loading: true });
+    try {
+      const data = await call<IdeasResponse>('GET', `/api/guest/ideas?${new URLSearchParams({ mood: choice.mood, pace: choice.pace, transport: 'car' })}`);
+      patchTurn(turnId, { loading: false, plan: { choice, data } });
+    } catch {
+      patchTurn(turnId, { loading: false, plan: { choice, data: { weather: weather!, ideas: [], emptyMessage: 'I couldn’t load ideas just now. Check the connection and try again.' } } });
+    }
+  };
+
+  const runPrompt = (pr: HomePrompt) => {
+    const a = pr.action;
+    if (a.kind === 'house') houseOverview(pr.label);
+    else if (a.kind === 'plan') startPlan();
+    else if (a.kind === 'host') askIdeas(pr.label, 'everything', false, 'Here’s what your host recommends.');
+    else askIdeas(pr.label, a.mood, a.rain);
   };
 
   const starter = (s: { question: string; action?: StarterAction }) =>
@@ -227,20 +280,38 @@ export function GuestApp(props: { mode: 'tablet' | 'phone'; token: string; stayL
   const stayLink = home.stay?.link ?? props.stayLink;
   const stayCode = home.stay?.code ?? props.stayCode ?? null;
   const prompts = p.settings.starterPrompts ?? [];
+  const hour = localHour(p.timezone);
   const openIdea = (idea: Idea | RankedIdea) => go({ name: 'idea', idea, from: view });
+  const ideas = all?.ideas ?? [];
 
   if (idle) {
     return (
       <div style={style}>
-        <IdleScreen property={p} weather={weather} plan={suggestion(weather, all?.ideas ?? [])?.text ?? null} onWake={() => { lastActive.current = Date.now(); setIdle(false); }} />
+        <IdleScreen property={p} weather={weather} plan={ideas.length ? suggestion(weather, ideas)?.text ?? null : null} onWake={() => { lastActive.current = Date.now(); setIdle(false); }} />
       </div>
     );
   }
 
+  const header = (
+    <PropertyHeader
+      name={p.name}
+      symbol={p.branding.symbol}
+      weather={weather}
+      offline={offline}
+      onHome={() => go({ name: 'home' })}
+      onWeather={() => go({ name: 'weather' })}
+      actions={
+        view.name === 'ask' ? <span className="verified-pill"><CircleCheck size={22} strokeWidth={1.75} aria-hidden /> Owner verified info</span>
+          : mode === 'tablet' ? <button className="ph-action" onClick={() => setQrOpen(true)}><Smartphone size={22} strokeWidth={1.75} aria-hidden /> Take it with you</button>
+          : null
+      }
+    />
+  );
+
   if (mode === 'phone' && !welcomed) {
     return (
       <div className="guest" style={style}>
-        <AppHeader name={p.name} />
+        {header}
         <PhoneLanding
           code={stayCode}
           onContinue={() => { store.set('phone:welcomed', '1'); setWelcomed(true); }}
@@ -251,57 +322,37 @@ export function GuestApp(props: { mode: 'tablet' | 'phone'; token: string; stayL
     );
   }
 
-  const navKey: NavKey | null = view.name === 'home' ? 'home' : view.name === 'ask' ? 'ask' : view.name === 'explore' || view.name === 'idea' || view.name === 'plan' || view.name === 'favourites' ? 'explore' : view.name === 'guide' ? 'house' : null;
-  const nav = mode === 'phone';
-  const showChatHeader = view.name === 'ask';
+  const navKey: NavKey | null = view.name === 'home' ? 'home' : view.name === 'ask' ? 'ask' : view.name === 'explore' || view.name === 'idea' || view.name === 'favourites' ? 'explore' : view.name === 'guide' ? 'house' : null;
 
   return (
-    <div className={`guest ${mode} ${nav ? 'has-nav' : ''}`} style={style}>
-      <AppHeader
-        name={p.name}
-        onHome={() => go({ name: 'home' })}
-        right={
-          showChatHeader ? (
-            <span className="verified-pill"><CircleCheck size={22} strokeWidth={1.6} aria-hidden /> Owner verified info</span>
-          ) : (
-            <WeatherSummary weather={weather} />
-          )
-        }
-      />
-      {offline && <div className="screen-banner"><div className="banner" role="status">You’re offline. You can still browse the saved house guide; anything you send will wait for you to try again.</div></div>}
+    <div className={`guest ${mode} has-nav`} style={style}>
+      {header}
 
-      {view.name === 'home' && mode === 'tablet' && (
-        <TabletWelcome
-          property={p}
-          weather={weather}
-          ideas={all?.ideas ?? []}
-          onAsk={() => { go({ name: 'ask' }); setTimeout(() => inputRef.current?.focus(), 60); }}
-          onVoice={startVoice}
-          micSupported={mic.supported && !mic.denied}
-          onTile={(k) =>
-            k === 'guide' ? go({ name: 'guide' })
-              : k === 'tips' ? go({ name: 'favourites' })
-              : k === 'food' ? go({ name: 'explore', filter: 'food' })
-              : k === 'today' ? go({ name: 'plan' })
-              : go({ name: 'qr' })
-          }
-          onIdea={openIdea}
-        />
-      )}
-      {view.name === 'home' && mode === 'phone' && (
-        <PhoneHome
-          property={p}
-          weather={weather}
-          ideas={all?.ideas ?? []}
-          thread={thread}
-          onAsk={() => { go({ name: 'ask' }); setTimeout(() => inputRef.current?.focus(), 60); }}
-          onVoice={startVoice}
-          micSupported={mic.supported && !mic.denied}
-          onGuide={() => go({ name: 'guide' })}
-          onExplore={() => go({ name: 'plan' })}
-          onTips={() => go({ name: 'favourites' })}
-          onIdea={openIdea}
-        />
+      {view.name === 'home' && (
+        <main className="screen guest-home">
+          <section className="hero-row">
+            <WelcomeHeading welcome={p.branding.welcome || 'Make yourself at home.'} intro={p.branding.tagline || 'Your personal concierge for the house, the local area and your stay.'} />
+            <div className="hero-ask">
+              <ConciergeInput value={question} onChange={setQuestion} onSubmit={() => ask(question)} mic={mic} inputRef={homeInputRef} />
+              <SuggestedPrompts prompts={contextualPrompts(hour, weather)} onPick={runPrompt} />
+            </div>
+          </section>
+          <QuickAccessGrid
+            onOpen={(k) => (k === 'guide' ? go({ name: 'guide' }) : k === 'explore' ? go({ name: 'explore', filter: 'all' }) : k === 'food' ? go({ name: 'explore', filter: 'food' }) : startPlan())}
+          />
+          <DailySuggestion
+            weather={weather}
+            ideas={ideas}
+            hour={hour}
+            onExplore={(d) => {
+              if (!d.idea) return startPlan();
+              const rest = ideas.filter((i) => i.id !== d.idea!.id && i.id !== d.pair?.id);
+              const list = [...(d.pair ? [d.pair] : []), d.idea, ...rest].slice(0, 3);
+              const id = addTurn({ question: 'Tell me more about today’s suggestion' });
+              patchTurn(id, { ideas: { data: { weather: weather!, ideas: list }, mood: 'everything', rain: Boolean(weather?.wet), lead: d.headline } });
+            }}
+          />
+        </main>
       )}
 
       {view.name === 'ask' && (
@@ -324,21 +375,24 @@ export function GuestApp(props: { mode: 'tablet' | 'phone'; token: string; stayL
                 turn={t}
                 mode={mode}
                 speak={speakOut}
+                weather={weather}
                 hostReplies={thread.find((x) => x.question === t.question)?.replies ?? []}
                 onAskHost={() => askHost(t.id)}
                 onContinue={() => inputRef.current?.focus()}
                 onOpenIdea={openIdea}
+                onOpenGuide={(entryId) => go({ name: 'guide', entryId })}
+                onPlan={(c) => choosePlan(t.id, c)}
               />
             ))}
           </div>
-          {!turns.some((t) => t.loading) && (
+          {!turns.some((t) => t.loading || (t.plan && !t.plan.choice)) && (
             <FollowUps
               last={turns[turns.length - 1]}
               prompts={prompts.filter((s) => !turns.some((t) => t.question === s.question))}
               guideCount={home.guide.length}
               onPrompt={starter}
               onAsk={ask}
-              onRain={() => askIdeas('Ideas for a rainy day', 'everything', true)}
+              onRain={() => askIdeas('What can we do in the rain?', 'everything', true)}
               onExplore={(f) => go({ name: 'explore', filter: f })}
               onGuide={() => go({ name: 'guide' })}
             />
@@ -352,7 +406,7 @@ export function GuestApp(props: { mode: 'tablet' | 'phone'; token: string; stayL
         </main>
       )}
 
-      {view.name === 'explore' && <Explore filter={view.filter} data={all} offline={offline} onFilter={(filter) => setView({ ...view, filter })} onOpen={openIdea} />}
+      {view.name === 'explore' && <Explore filter={view.filter} data={all} offline={offline} onFilter={(filter) => setView({ ...view, filter })} onOpen={openIdea} onAsk={() => go({ name: 'ask' })} />}
       {view.name === 'idea' && <IdeaDetail idea={view.idea} weather={weather} onSave={toggleSave} onBack={() => go(view.from)} onAsk={(q) => ask(q)} />}
       {view.name === 'guide' && (
         <GuideView
@@ -365,25 +419,15 @@ export function GuestApp(props: { mode: 'tablet' | 'phone'; token: string; stayL
         />
       )}
       {view.name === 'favourites' && <Favourites data={all} onOpen={openIdea} onExplore={() => go({ name: 'explore', filter: 'all' })} />}
-      {view.name === 'plan' && (
-        <PlanDay
-          load={(prefs: Prefs) => call<IdeasResponse>('GET', `/api/guest/ideas?${new URLSearchParams(prefs)}`)}
-          weather={weather}
-          onOpen={openIdea}
-          onSave={async (i) => { await toggleSave(i); }}
-          onAsk={() => go({ name: 'ask' })}
-        />
-      )}
-      {view.name === 'qr' && <TakeItWithYou link={stayLink} code={stayCode} onBack={() => go({ name: 'home' })} />}
+      {view.name === 'weather' && <WeatherView load={() => call<WeatherDetail>('GET', '/api/guest/weather/detail')} onBack={() => go({ name: 'home' })} />}
 
-      {mic.listening && view.name === 'ask' && <VoiceOverlay text={question} onStop={mic.stop} />}
+      {mic.listening && <VoiceOverlay text={question} onStop={mic.stop} onCancel={cancelVoice} />}
+      {qrOpen && <TakeItWithYouModal name={p.name} link={stayLink} code={stayCode} onClose={() => setQrOpen(false)} />}
 
-      {nav && (
-        <BottomNavigation
-          current={navKey}
-          onGo={(k) => go(k === 'home' ? { name: 'home' } : k === 'ask' ? { name: 'ask' } : k === 'explore' ? { name: 'explore', filter: 'all' } : { name: 'guide' })}
-        />
-      )}
+      <BottomNavigation
+        current={navKey}
+        onGo={(k) => go(k === 'home' ? { name: 'home' } : k === 'ask' ? { name: 'ask' } : k === 'explore' ? { name: 'explore', filter: 'all' } : { name: 'guide' })}
+      />
     </div>
   );
 }
@@ -394,64 +438,6 @@ function offlineAnswer(question: string, guide: GuideEntryPublic[]): Answer {
   if (!entry) return { kind: 'unknown', text: 'You’re offline and I can’t find that in the saved house guide. Try again when you’re connected.', steps: [], sources: [], offerHost: true, urgent: false, mode: 'offline' };
   const { intro, steps } = extractSteps(entry.body);
   return { kind: 'answered', text: steps.length ? intro : entry.body, steps, sources: [{ id: entry.id, label: `${entry.sourceLabel} (saved copy)` }], offerHost: false, urgent: false, mode: 'offline' };
-}
-
-// ---------- today's suggestion ----------
-
-function TodayPanel({ weather, ideas, onOpen }: { weather: Weather | null; ideas: RankedIdea[]; onOpen: (i: RankedIdea) => void }) {
-  const s = suggestion(weather, ideas);
-  if (!s) return null;
-  const Icon = weather ? weatherIcon(weather) : Compass;
-  const facts = ideaFacts(s.idea);
-  if (s.fit) facts[1] = { icon: weatherIcon({ wet: false, condition: 'Clearing' }), text: s.fit };
-  return (
-    <section className="today-section" aria-labelledby="today-h">
-      <h2 id="today-h">Today’s suggestion</h2>
-      <button className="today" onClick={() => onOpen(s.idea)}>
-        <span className="today-icon"><Icon size={56} strokeWidth={1.3} aria-hidden /></span>
-        <span className="divider" aria-hidden />
-        <span className="today-body">
-          <span className="today-text">{s.text}</span>
-          <span className="facts">
-            {facts.map((f) => (
-              <span key={f.text} className="fact"><f.icon size={24} strokeWidth={1.5} aria-hidden />{f.text}</span>
-            ))}
-          </span>
-        </span>
-      </button>
-    </section>
-  );
-}
-
-// ---------- tablet welcome ----------
-
-type TileKey = 'guide' | 'tips' | 'food' | 'today' | 'qr';
-
-function TabletWelcome({ property, weather, ideas, onAsk, onVoice, micSupported, onTile, onIdea }: {
-  property: GuestProperty; weather: Weather | null; ideas: RankedIdea[]; onAsk: () => void; onVoice: () => void; micSupported: boolean; onTile: (k: TileKey) => void; onIdea: (i: RankedIdea) => void;
-}) {
-  return (
-    <main className="screen welcome">
-      <section className="hero" aria-labelledby="hero-h">
-        <h1 id="hero-h">Your house concierge</h1>
-        <p className="lede">Ask anything about the house, the area, or what to do today.</p>
-        <div className="hero-actions">
-          <PrimaryButton onClick={onAsk} arrow>Ask concierge</PrimaryButton>
-          {micSupported && <MicButton live={false} onClick={onVoice} />}
-        </div>
-      </section>
-      <nav className="tiles" aria-label="Explore">
-        <CategoryTile icon={House} label="House guide" onClick={() => onTile('guide')} />
-        <CategoryTile icon={Star} label="Owner’s tips" onClick={() => onTile('tips')} />
-        <CategoryTile icon={Utensils} label="Food & drink" onClick={() => onTile('food')} />
-        <CategoryTile icon={CalendarDays} label="Today" onClick={() => onTile('today')} />
-        <CategoryTile icon={Smartphone} label="Take it with you" onClick={() => onTile('qr')} />
-      </nav>
-      <hr className="rule" />
-      <TodayPanel weather={weather} ideas={ideas} onOpen={onIdea} />
-      <span className="sr-only">{property.name}</span>
-    </main>
-  );
 }
 
 // ---------- phone ----------
@@ -478,36 +464,6 @@ function PhoneLanding({ code, onContinue, onAsk, actions }: { code: string | nul
         <ListLink icon={MapPin} label="Where should we go today?" onClick={() => onAsk(actions.today)} />
         <ListLink icon={Star} label="What does the owner recommend?" onClick={() => onAsk(actions.tips)} />
       </div>
-    </main>
-  );
-}
-
-function PhoneHome({ property, weather, ideas, thread, onAsk, onVoice, micSupported, onGuide, onExplore, onTips, onIdea }: {
-  property: GuestProperty; weather: Weather | null; ideas: RankedIdea[]; thread: HostThreadItem[]; onAsk: () => void; onVoice: () => void; micSupported: boolean;
-  onGuide: () => void; onExplore: () => void; onTips: () => void; onIdea: (i: RankedIdea) => void;
-}) {
-  const waiting = thread.filter((t) => t.status === 'pending').length;
-  const replied = thread.filter((t) => t.replies.length).length;
-  return (
-    <main className="screen m-home">
-      <h1>{property.branding.welcome || 'Make the most of your stay.'}</h1>
-      <div className="fake-input" role="button" tabIndex={0} onClick={onAsk} onKeyDown={(e) => e.key === 'Enter' && onAsk()}>
-        <span>Ask me anything…</span>
-        {micSupported && <span onClick={(e) => { e.stopPropagation(); onVoice(); }}><MicButton live={false} onClick={() => {}} plain /></span>}
-      </div>
-      {(waiting > 0 || replied > 0) && (
-        <button className="host-note" onClick={onAsk}>
-          <MessageCircle {...ICON} aria-hidden />
-          <span>{replied ? `Your host has replied${replied > 1 ? ` (${replied})` : ''}` : 'Waiting for your host’s reply'}</span>
-          <ArrowRight size={20} strokeWidth={1.6} aria-hidden />
-        </button>
-      )}
-      <div className="link-list">
-        <ListLink icon={House} label="How do I use the house?" onClick={onGuide} />
-        <ListLink icon={MapPin} label="Where should we go today?" onClick={onExplore} />
-        <ListLink icon={Star} label="What does the owner recommend?" onClick={onTips} />
-      </div>
-      <TodayPanel weather={weather} ideas={ideas} onOpen={onIdea} />
     </main>
   );
 }
@@ -574,9 +530,9 @@ function PlaceCard({ idea, onOpen }: { idea: RankedIdea; onOpen: () => void }) {
   );
 }
 
-function TurnView({ turn, mode, speak, hostReplies, onAskHost, onContinue, onOpenIdea }: {
-  turn: Turn; mode: 'tablet' | 'phone'; speak: ReturnType<typeof useSpeechOutput>; hostReplies: HostThreadItem['replies'];
-  onAskHost: () => void; onContinue: () => void; onOpenIdea: (i: Idea) => void;
+function TurnView({ turn, mode, speak, weather, hostReplies, onAskHost, onContinue, onOpenIdea, onOpenGuide, onPlan }: {
+  turn: Turn; mode: 'tablet' | 'phone'; speak: ReturnType<typeof useSpeechOutput>; weather: Weather | null; hostReplies: HostThreadItem['replies'];
+  onAskHost: () => void; onContinue: () => void; onOpenIdea: (i: Idea) => void; onOpenGuide: (id: string) => void; onPlan: (c: PlanChoice) => void;
 }) {
   const a = turn.answer;
   const spoken = a ? [a.text, ...a.steps.map((s, i) => `Step ${i + 1}. ${s}`)].join(' ') : '';
@@ -586,17 +542,47 @@ function TurnView({ turn, mode, speak, hostReplies, onAskHost, onContinue, onOpe
   return (
     <>
       <GuestSays>{turn.question}</GuestSays>
+      {turn.guideList && (
+        <ConciergeSays>
+          <p>Here’s what your host has written about the house. Pick a topic, or ask me about anything specific.</p>
+          <div className="topic-chips">
+            {turn.guideList.map((g) => {
+              const I = topicIcon(g.title);
+              return <button key={g.id} className="prompt-chip" onClick={() => onOpenGuide(g.id)}><I size={20} strokeWidth={1.75} aria-hidden />{g.title}</button>;
+            })}
+          </div>
+        </ConciergeSays>
+      )}
+
+      {turn.plan && (
+        <>
+          <ConciergeSays>
+            <p>Happy to help{weather?.headline ? `. ${weather.headline} today` : ''}. Would you prefer a relaxing day, something outdoors, or exploring further afield?</p>
+            {!turn.plan.choice && (
+              <div className="topic-chips">
+                {PLAN_CHOICES.map((c) => <button key={c.label} className="prompt-chip" onClick={() => onPlan(c)}>{c.label}</button>)}
+              </div>
+            )}
+          </ConciergeSays>
+          {turn.plan.choice && <GuestSays>{turn.plan.choice.label}</GuestSays>}
+          {turn.plan.data && <PlanReply data={turn.plan.data} onOpen={onOpenIdea} onAskHost={onAskHost} />}
+        </>
+      )}
+
       {turn.loading && <ConciergeSays><LoadingState /></ConciergeSays>}
 
       {turn.ideas && (
         <>
           <ConciergeSays>
             {top ? (
-              <p>
-                {turn.ideas.mood === 'food' ? 'For tonight, I’d choose ' : turn.ideas.rain ? 'For a wet day, I’d choose ' : 'For today, I’d choose '}
-                {lower(top.title)}, because {top.why.replace(/^Suggested because /, '')}
-                {top.isDemo && <span className="demo-label"> This is a sample idea until your host adds their own.</span>}
-              </p>
+              turn.ideas.lead ? (
+                <p>{turn.ideas.lead} {turn.ideas.lead.includes(top.title) ? '' : `I’d start with ${lower(top.title)}.`}</p>
+              ) : (
+                <p>
+                  {turn.ideas.mood === 'food' ? (new Date().getHours() >= 16 ? 'For tonight, I’d choose ' : 'For something to eat, I’d choose ') : turn.ideas.rain ? 'For a wet day, I’d choose ' : 'For today, I’d choose '}
+                  {lower(top.title)}, because {top.why.replace(/^Suggested because /, '')}
+                </p>
+              )
             ) : (
               <p>{turn.ideas.data.emptyMessage ?? 'Your host hasn’t added ideas for that yet.'}</p>
             )}
@@ -679,6 +665,43 @@ function TurnView({ turn, mode, speak, hostReplies, onAskHost, onContinue, onOpe
         </ConciergeSays>
       )}
       {hostReplies.map((r) => <HostReply key={r.id} body={r.body} at={r.createdAt} />)}
+    </>
+  );
+}
+
+function PlanReply({ data, onOpen, onAskHost }: { data: IdeasResponse; onOpen: (i: Idea) => void; onAskHost: () => void }) {
+  const plan = dayPlan(data.weather, data.ideas);
+  if (!plan.length) {
+    return (
+      <ConciergeSays>
+        <p>{data.emptyMessage ?? 'None of your host’s ideas fit that today.'}</p>
+        <div className="msg-actions"><button className="btn primary" onClick={onAskHost}><MessageCircle size={20} strokeWidth={1.7} aria-hidden /> Ask your host</button></div>
+      </ConciergeSays>
+    );
+  }
+  return (
+    <>
+      <ConciergeSays>
+        <p>
+          Here’s a simple plan from your host’s recommendations
+          {data.weather.status !== 'unavailable' && data.weather.headline ? `, fitted around the forecast (${data.weather.headline.toLowerCase()})` : ''}.
+          Check opening hours before you set out.
+        </p>
+      </ConciergeSays>
+      <div className="plan-slots">
+        {plan.map(({ label, part, idea }) => {
+          const PI = part ? (part.wet ? CloudRain : Sun) : CalendarDays;
+          return (
+            <div className="slot" key={label}>
+              <div className="slot-when">
+                <strong>{label}</strong>
+                {part && <span className="support"><PI size={18} strokeWidth={1.75} aria-hidden /> {part.wet ? 'Wet' : part.condition}</span>}
+              </div>
+              <RecommendationCard idea={idea} onOpen={() => onOpen(idea)} />
+            </div>
+          );
+        })}
+      </div>
     </>
   );
 }

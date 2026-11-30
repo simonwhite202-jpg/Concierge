@@ -609,14 +609,20 @@ function PropertySettings({ pid, onChange }: { pid: string; onChange: () => void
         <label className="field"><span>Name</span><input type="text" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></label>
         <label className="field"><span>Area</span><input type="text" value={f.area} onChange={(e) => setF({ ...f, area: e.target.value })} /></label>
         <label className="field"><span>Timezone</span><input type="text" value={f.timezone} onChange={(e) => setF({ ...f, timezone: e.target.value })} /></label>
-        <label className="field"><span>Tablet returns to photo frame after (seconds)</span><input type="number" min={30} value={f.settings.idleSeconds ?? 180} onChange={(e) => setF({ ...f, settings: { ...f.settings, idleSeconds: Number(e.target.value) } })} /></label>
+        <label className="field"><span>Tablet returns to the welcome screen after (seconds)</span><input type="number" min={30} value={f.settings.idleSeconds ?? 180} onChange={(e) => setF({ ...f, settings: { ...f.settings, idleSeconds: Number(e.target.value) } })} /></label>
         <label className="field"><span>Latitude (for the forecast)</span><input type="number" step="any" value={f.latitude ?? ''} onChange={(e) => setF({ ...f, latitude: e.target.value === '' ? null : Number(e.target.value) })} /></label>
         <label className="field"><span>Longitude</span><input type="number" step="any" value={f.longitude ?? ''} onChange={(e) => setF({ ...f, longitude: e.target.value === '' ? null : Number(e.target.value) })} /></label>
         <label className="field"><span>Monogram</span><input type="text" value={f.branding.monogram ?? ''} onChange={(e) => b('monogram', e.target.value)} /></label>
         <label className="field"><span>Wordmark</span><input type="text" value={f.branding.wordmark ?? ''} onChange={(e) => b('wordmark', e.target.value)} /></label>
         <label className="field"><span>Welcome</span><input type="text" value={f.branding.welcome ?? ''} onChange={(e) => b('welcome', e.target.value)} /></label>
         <label className="field"><span>Supporting line</span><input type="text" value={f.branding.tagline ?? ''} onChange={(e) => b('tagline', e.target.value)} /></label>
-        <label className="field"><span>Main colour</span><input type="text" value={f.branding.primary ?? ''} onChange={(e) => b('primary', e.target.value)} placeholder="#7A2533" /></label>
+        <label className="field"><span>Symbol in the guest header</span>
+          <select value={f.branding.symbol ?? 'house'} onChange={(e) => b('symbol', e.target.value)}>
+            <option value="house">House</option><option value="mountain">Mountains</option><option value="trees">Trees</option>
+            <option value="waves">Waves</option><option value="castle">Castle</option><option value="sailboat">Boat</option>
+          </select>
+        </label>
+        <label className="field"><span>Main colour</span><input type="text" value={f.branding.primary ?? ''} onChange={(e) => b('primary', e.target.value)} placeholder="#535E3E" /></label>
         <label className="field"><span>Accent colour</span><input type="text" value={f.branding.accent ?? ''} onChange={(e) => b('accent', e.target.value)} placeholder="#C49A2C" /></label>
       </div>
       <PhotoField pid={pid} label="Main house photo (photo frame)" value={f.branding.heroPhoto ?? null} onChange={(v) => b('heroPhoto', v ?? '')} />

@@ -1,10 +1,11 @@
 // Shared guest components. Presentation only: no data fetching, no AI or database logic.
 import {
   ArrowLeft, ArrowRight, BookOpen, Car, Cloud, CloudOff, CloudRain, CloudSun, Compass, Footprints, House, Landmark, MapPin,
-  MessageCircle, Mic, Navigation, SendHorizontal, ShieldCheck, Smartphone, Star, Sun, Umbrella, Utensils, type LucideIcon,
+  MessageCircle, Mic, Navigation, SendHorizontal, ShieldCheck, Smartphone, Star, Sun, Umbrella, Utensils, Mountain, Trees, Waves, Castle, Sailboat,
+  WifiOff, type LucideIcon,
 } from 'lucide-react';
 import type { ReactNode } from 'react';
-import type { DayPart, Idea, Weather } from '../../shared/types';
+import type { DayPart, Idea, PropertySymbol, Weather } from '../../shared/types';
 import { QR } from '../QR';
 
 export const ICON = { size: 24, strokeWidth: 1.6 } as const;
@@ -41,6 +42,43 @@ export function AppHeader({ name, onHome, right }: { name: string; onHome?: () =
       </button>
       <div className="spacer" />
       {right}
+    </header>
+  );
+}
+
+const SYMBOLS: Record<PropertySymbol, LucideIcon> = { house: House, mountain: Mountain, trees: Trees, waves: Waves, castle: Castle, sailboat: Sailboat };
+
+/** Header: property symbol and name on the left; weather (and any discreet actions) on the right. */
+export function PropertyHeader({ name, symbol, weather, onHome, onWeather, actions, offline }: {
+  name: string; symbol?: PropertySymbol; weather: Weather | null; onHome: () => void; onWeather?: () => void; actions?: ReactNode; offline?: boolean;
+}) {
+  const Sym = SYMBOLS[symbol ?? 'house'] ?? House;
+  const WIcon = weather ? weatherIcon(weather) : CloudSun;
+  const temp = weather?.tempNowC ?? (weather?.tempMaxC != null ? Math.round(weather.tempMaxC) : null);
+  return (
+    <header className="property-header">
+      <button className="ph-brand" onClick={onHome} aria-label={`${name}: home`}>
+        <Sym size={44} strokeWidth={1.5} aria-hidden />
+        <span className="ph-divider" aria-hidden />
+        <span className="ph-name">{name}</span>
+      </button>
+      <div className="spacer" />
+      {offline && <span className="offline-pill" role="status"><WifiOff size={16} strokeWidth={2} aria-hidden /> Offline</span>}
+      {actions}
+      {weather && (
+        <button className="ph-weather" onClick={onWeather} disabled={!onWeather} aria-label="Today’s weather in detail">
+          <WIcon size={36} strokeWidth={1.5} aria-hidden />
+          {weather.status === 'unavailable' ? (
+            <span className="ph-summary">Forecast unavailable</span>
+          ) : (
+            <>
+              {temp != null && <span className="ph-temp">{temp}°C</span>}
+              <span className="ph-divider small" aria-hidden />
+              <span className="ph-summary">{weather.headline ?? weather.condition}{weather.status === 'demo' && <span className="demo-label"> (sample)</span>}</span>
+            </>
+          )}
+        </button>
+      )}
     </header>
   );
 }
@@ -191,12 +229,12 @@ export function ideaFacts(i: Idea): { icon: LucideIcon; text: string }[] {
   const f: { icon: LucideIcon; text: string }[] = [];
   f.push(i.transport.includes('on_foot') ? { icon: Footprints, text: 'Walk from the house' } : { icon: Car, text: 'By car' });
   f.push(i.weather === 'sheltered' ? { icon: Umbrella, text: 'Good in the rain' } : i.weather === 'dry' ? { icon: Sun, text: 'Best when dry' } : { icon: CloudSun, text: 'Any weather' });
-  f.push(i.isDemo ? { icon: Star, text: 'Sample idea' } : { icon: Star, text: 'Owner recommended' });
+  if (!i.isDemo) f.push({ icon: Star, text: 'Owner recommended' });
   return f;
 }
 
 export function HostBadge({ demo }: { demo: boolean }) {
-  return demo ? <span className="badge-quiet">Sample</span> : <span className="badge"><Star size={16} strokeWidth={1.7} aria-hidden /> Owner favourite</span>;
+  return demo ? null : <span className="badge"><Star size={16} strokeWidth={1.7} aria-hidden /> Owner favourite</span>;
 }
 
 export function RecommendationCard({ idea, onOpen }: { idea: Idea & { why?: string }; onOpen: () => void }) {
@@ -281,8 +319,8 @@ export function BottomNavigation({ current, onGo }: { current: NavKey | null; on
     <nav className="bottom-nav" aria-label="Main">
       {items.map(([k, label, Icon]) => (
         <button key={k} aria-current={current === k ? 'page' : undefined} onClick={() => onGo(k)}>
-          <Icon size={24} strokeWidth={current === k ? 2 : 1.6} aria-hidden />
-          {label}
+          <Icon size={28} strokeWidth={current === k ? 2 : 1.75} aria-hidden />
+          <span>{label}</span>
         </button>
       ))}
     </nav>

@@ -18,7 +18,7 @@ const uuid = z.string().uuid();
 const branding = z
   .object({
     monogram: z.string().max(6), wordmark: z.string().max(60), welcome: z.string().max(120), tagline: z.string().max(200),
-    primary: z.string().max(20), accent: z.string().max(20), heroPhoto: z.string().max(500), idlePhotos: z.array(z.string().max(500)).max(20),
+    primary: z.string().max(20), accent: z.string().max(20), heroPhoto: z.string().max(500), symbol: z.enum(['house', 'mountain', 'trees', 'waves', 'castle', 'sailboat']), idlePhotos: z.array(z.string().max(500)).max(20),
   })
   .partial();
 const settings = z

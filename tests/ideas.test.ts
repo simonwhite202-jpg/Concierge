@@ -53,6 +53,28 @@ describe('ranking local ideas', () => {
     expect(r.ideas.every((i) => i.weather !== 'dry')).toBe(true);
   });
 
+  it('builds the rest-of-day headline and the detail view from one Open-Meteo response', async () => {
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/London' }).format(new Date());
+    const hours = Array.from({ length: 24 }, (_, i) => `${today}T${String(i).padStart(2, '0')}:00`);
+    const body = {
+      current: { temperature_2m: 11.6, weather_code: 63, wind_speed_10m: 12.4 },
+      hourly: { time: hours, weather_code: hours.map(() => 63), precipitation_probability: hours.map(() => 90), temperature_2m: hours.map(() => 10), wind_speed_10m: hours.map(() => 15) },
+      daily: { time: [today], weather_code: [63], precipitation_probability_max: [90], precipitation_sum: [8], temperature_2m_max: [12], temperature_2m_min: [6], wind_speed_10m_max: [20], sunrise: [`${today}T08:30`], sunset: [`${today}T15:50`] },
+    };
+    let calls = 0;
+    const fake = (async () => { calls++; return new Response(JSON.stringify(body)); }) as any;
+    const w = createWeather('open-meteo', 'wet', fake);
+    const place = { latitude: 57, longitude: -5, timezone: 'Europe/London' };
+    const f = await w.forecast(place);
+    expect(f).toMatchObject({ status: 'ok', wet: true, tempNowC: 12 });
+    expect(f.headline).toMatch(/Wet|Rain/);
+    const d = await w.detail(place);
+    expect(d.status).toBe('ok');
+    expect(d.days[0]).toMatchObject({ sunrise: '08:30', sunset: '15:50', windMph: 20, rainChance: 90 });
+    expect(d.now).toMatchObject({ tempC: 12, windMph: 12 });
+    expect(calls).toBe(1); // summary and detail share one cached request
+  });
+
   it('parses a live Open-Meteo response', async () => {
     const fake = (async () => new Response(JSON.stringify({ daily: { weather_code: [63], precipitation_probability_max: [90], precipitation_sum: [8], temperature_2m_max: [8.6] } }))) as any;
     const w = await createWeather('open-meteo', 'wet', fake).forecast({ latitude: 57, longitude: -5, timezone: 'Europe/London' });
@@ -65,8 +87,17 @@ describe('ideas API', () => {
   let h: Awaited<ReturnType<typeof setup>>;
   afterEach(() => h?.close());
 
-  it('demo cards: on foot gives the empty state; car + rain avoids the dry-only walk', async () => {
+  it('sample ideas are never shown to guests', async () => {
     h = await setup({ weather: 'wet' });
+    const phone = await h.phoneGuest(await h.stayToken());
+    const r = (await phone('GET', '/api/guest/ideas?all=1')).json;
+    expect(r.ideas).toEqual([]);
+    expect(r.emptyMessage).toMatch(/hasn’t added/);
+  });
+
+  it('host cards: on foot gives the empty state; car + rain avoids the dry-only walk', async () => {
+    h = await setup({ weather: 'wet' });
+    await h.db.query('update recommendations set is_demo = false');
     const phone = await h.phoneGuest(await h.stayToken());
     const foot = (await phone('GET', '/api/guest/ideas?transport=on_foot&pace=easy&mood=everything')).json;
     expect(foot.ideas).toEqual([]);

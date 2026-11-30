@@ -9,11 +9,14 @@ export interface Branding {
   wordmark?: string;
   welcome?: string;
   tagline?: string;
-  primary?: string; // burgundy by default
-  accent?: string; // mustard by default
+  primary?: string; // accent colour, used only if it passes a contrast check
+  accent?: string;
+  symbol?: PropertySymbol;
   heroPhoto?: string;
   idlePhotos?: string[];
 }
+
+export type PropertySymbol = 'house' | 'mountain' | 'trees' | 'waves' | 'castle' | 'sailboat';
 
 export type StarterAction = 'ideas_wet' | 'ideas_today' | 'ideas_food';
 
@@ -90,6 +93,7 @@ export interface Weather {
   headline?: string; // e.g. "Rain clearing by 11am"
   parts?: DayPart[];
   tempMaxC?: number;
+  tempNowC?: number;
   precipitationChance?: number;
   fetchedAt: string;
   source: string;
@@ -120,4 +124,13 @@ export interface IdeasResponse {
   weather: Weather;
   ideas: RankedIdea[];
   emptyMessage?: string;
+}
+
+export interface WeatherDetail {
+  status: 'ok' | 'unavailable' | 'demo';
+  source: string;
+  fetchedAt: string;
+  now?: { tempC: number; condition: string; windMph: number | null };
+  hours: { time: string; tempC: number; rainChance: number | null; windMph: number | null; condition: string; wet: boolean }[];
+  days: { date: string; condition: string; maxC: number | null; minC: number | null; rainChance: number | null; windMph: number | null; sunrise: string | null; sunset: string | null; wet: boolean }[];
 }

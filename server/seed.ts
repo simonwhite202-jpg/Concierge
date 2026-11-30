@@ -35,8 +35,9 @@ export async function seedDemo(ctx: Ctx, opts: { email: string; password: string
         monogram: 'C/H',
         wordmark: 'Coillemore House',
         welcome: 'Make yourself at home.',
-        tagline: 'House questions, local ideas and a little help choosing what to do today.',
+        tagline: 'Your personal concierge for the house, the local area and your stay.',
         primary: '#535E3E',
+        symbol: 'mountain',
       }),
       JSON.stringify({
         idleSeconds: 180,
