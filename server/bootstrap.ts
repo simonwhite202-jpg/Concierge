@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { loadConfig, whatsappEnabled, type Config } from './config.js';
 import { migrate, openDb } from './db/index.js';
 import type { Ctx } from './services/context.js';
@@ -5,7 +6,11 @@ import { createModel } from './services/model.js';
 import { createWeather } from './services/weather.js';
 import { createWhatsAppClient } from './services/whatsapp-client.js';
 
-export async function createContext(config: Config = loadConfig()): Promise<Ctx> {
+export async function createContext(config?: Config): Promise<Ctx> {
+  if (!config) {
+    if (existsSync('.env')) process.loadEnvFile('.env');
+    config = loadConfig();
+  }
   const db = await openDb({ databaseUrl: config.databaseUrl, pgliteDir: config.pgliteDir });
   await migrate(db);
   return {

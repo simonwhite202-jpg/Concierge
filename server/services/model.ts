@@ -84,6 +84,9 @@ export function scrubPersonal(text: string): string {
     .map((l) => l.replace(greeting, '').replace(signoff, ''))
     .filter((l, i, a) => l.trim() || (i > 0 && a[i - 1].trim()))
     .join('\n')
+    // a bare first-name sign-off: "…back door. Simon" / "…back door.\n- Simon"
+    .replace(/([.!?])\s+[-–—]?\s*[A-Z][a-z]{1,15}[.!]?\s*$/, '$1')
+    .replace(/\n\s*[-–—]?\s*[A-Z][a-z]{1,15}[.!]?\s*$/, '')
     .replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, '[contact removed]')
     .replace(/(\+?\d[\d\s-]{8,}\d)/g, '[number removed]')
     .trim();

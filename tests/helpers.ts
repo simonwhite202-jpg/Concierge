@@ -50,7 +50,10 @@ export async function setup(opts: { model?: ModelAdapter; weather?: 'wet' | 'dry
     WEATHER_PROVIDER: opts.weather === 'off' ? 'off' : 'demo',
     WEATHER_DEMO_SCENARIO: opts.weather === 'dry' ? 'dry' : 'wet',
   } as any);
-  const db = await openDb({ pgliteDir: 'memory://' });
+  // TEST_DATABASE_URL runs the same suite against a real Postgres (use --no-file-parallelism).
+  const pgUrl = process.env.TEST_DATABASE_URL;
+  const db = await openDb(pgUrl ? { databaseUrl: pgUrl } : { pgliteDir: 'memory://' });
+  if (pgUrl) await db.query('drop schema public cascade; create schema public');
   await migrate(db);
   const wa = fakeWhatsApp();
   let clock = new Date('2026-12-01T10:00:00Z');

@@ -140,10 +140,12 @@ export function guestRoutes(app: FastifyInstance, ctx: Ctx) {
         mood: z.enum(['everything', 'food', 'outdoors', 'stories']).default('everything'),
         transport: z.enum(['car', 'on_foot']).default('car'),
         pace: z.enum(['easy', 'full_day']).default('easy'),
+        rain: z.literal('1').optional(), // guest tapped "A rainy day"
       })
       .parse(req.query);
     const p = await loadGuestProperty(ctx, g.property_id);
-    const weather = await ctx.weather.forecast(p);
+    const forecast = await ctx.weather.forecast(p);
+    const weather = q.rain && !forecast.wet ? { ...forecast, wet: true, summary: `${forecast.summary} · showing rainy-day ideas as you asked` } : forecast;
     const rows = await ctx.db.query<RecRow>('select * from recommendations where property_id = $1 and active order by sort_order, created_at', [g.property_id]);
     const saved = new Set((await ctx.db.query<{ recommendation_id: string }>('select recommendation_id from saved_ideas where guest_session_id = $1', [g.id])).map((r) => r.recommendation_id));
     return rankIdeas(rows, q, weather, saved);
