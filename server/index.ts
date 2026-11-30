@@ -2,6 +2,15 @@ import { buildApp } from './app.js';
 import { createContext } from './bootstrap.js';
 
 const ctx = await createContext();
+
+// First boot on a fresh database: create the Coillemore property and the owner login from
+// SEED_OWNER_EMAIL / SEED_OWNER_PASSWORD (no default password outside local development).
+const hasProperty = await ctx.db.one('select 1 from properties limit 1');
+if (!hasProperty && process.env.SEED_OWNER_EMAIL && process.env.SEED_OWNER_PASSWORD) {
+  const { seedDemo } = await import('./seed.js');
+  await seedDemo(ctx, { email: process.env.SEED_OWNER_EMAIL, password: process.env.SEED_OWNER_PASSWORD });
+  console.log(`Created Coillemore House with owner ${process.env.SEED_OWNER_EMAIL}`);
+}
 const app = await buildApp(ctx, { serveWeb: true });
 await app.listen({ port: ctx.config.port, host: '0.0.0.0' });
 console.log(`Concierge on ${ctx.config.publicUrl}`);
